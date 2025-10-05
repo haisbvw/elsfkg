@@ -1,0 +1,526 @@
+!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>积木消除小游戏</title>
+    <!-- 引入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 启用 Inter 字体 */
+        :root {
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* 自定义方块颜色 */
+        .block-I { background-color: #00FFFF; border: 1px solid #00AAFF; } /* 青色 */
+        .block-J { background-color: #0000FF; border: 1px solid #0000AA; } /* 蓝色 */
+        .block-L { background-color: #FF7F00; border: 1px solid #AA5500; } /* 橙色 */
+        .block-O { background-color: #FFFF00; border: 1px solid #AAAA00; } /* 黄色 */
+        .block-S { background-color: #00FF00; border: 1px solid #00AA00; } /* 绿色 */
+        .block-T { background-color: #800080; border: 1px solid #550055; } /* 紫色 */
+        .block-Z { background-color: #FF0000; border: 1px solid #AA0000; } /* 红色 */
+        .block-gray { background-color: #4B5563; border: 1px solid #374151; } /* 灰色（已落下方块） */
+
+        /* 游戏板的CSS Grid设置 */
+        #game-board {
+            display: grid;
+            grid-template-rows: repeat(20, 1fr);
+            grid-template-columns: repeat(10, 1fr);
+            border: 2px solid #374151;
+            background-color: #111827; /* 深灰背景 */
+            aspect-ratio: 10 / 20; /* 保持 10:20 比例 */
+        }
+        
+        .grid-cell {
+            width: 100%;
+            height: 100%;
+            box-sizing: border-box;
+            border: 1px solid #1f2937; /* 内部浅分隔线 */
+        }
+
+        /* 针对手机的小屏幕优化：限制最大宽度并居中 */
+        .game-container {
+            max-width: 400px; /* 限制游戏区域宽度，防止在桌面过大 */
+        }
+
+        /* 按钮动画效果 */
+        .control-btn:active {
+            transform: scale(0.95);
+            box-shadow: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-center p-4">
+
+    <!-- 游戏主容器 -->
+    <div class="game-container w-full rounded-xl shadow-2xl bg-gray-800 p-4 flex flex-col gap-4">
+        
+        <h1 class="text-3xl font-extrabold text-center text-yellow-400">积木大师</h1>
+        
+        <!-- 信息面板 -->
+        <div class="flex justify-between items-center text-lg font-semibold bg-gray-700 p-3 rounded-lg shadow-inner">
+            <span>得分: <span id="score" class="text-yellow-300">0</span></span>
+            <span>行数: <span id="lines" class="text-green-300">0</span></span>
+        </div>
+
+        <!-- 游戏区域 -->
+        <div id="game-board" class="w-full mx-auto rounded-lg overflow-hidden">
+            <!-- JavaScript 将在这里生成 200 个 cell -->
+        </div>
+
+        <!-- 游戏状态/消息 -->
+        <div id="game-message" class="text-center text-xl font-bold h-8 text-red-500"></div>
+
+        <!-- 触控/控制按钮 (为移动设备设计) -->
+        <div id="controls" class="p-3 bg-gray-700 rounded-lg">
+            <h3 class="text-center text-sm mb-2 text-gray-400">触控操作 (也可使用键盘方向键)</h3>
+            
+            <!-- 上/旋转 (单独一行) -->
+            <div class="flex justify-center mb-3">
+                <button id="rotate-btn" class="control-btn bg-indigo-500 hover:bg-indigo-600 active:bg-indigo-700 text-white font-bold py-3 px-8 rounded-xl shadow-lg w-1/3">旋转</button>
+            </div>
+
+            <!-- 左/下/右 (三列布局) -->
+            <div class="flex justify-between gap-2">
+                <button id="left-btn" class="control-btn bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-bold py-4 rounded-xl shadow-lg w-1/3">← 左移</button>
+                <button id="down-btn" class="control-btn bg-red-500 hover:bg-red-600 active:bg-red-700 text-white font-bold py-4 rounded-xl shadow-lg w-1/3">↓ 加速</button>
+                <button id="right-btn" class="control-btn bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-bold py-4 rounded-xl shadow-lg w-1/3">右移 →</button>
+            </div>
+            
+        </div>
+
+        <!-- 开始/重置按钮 -->
+        <button id="start-reset-btn" class="bg-green-500 hover:bg-green-600 text-white font-bold py-4 rounded-xl text-xl mt-2 shadow-xl">
+            开始游戏
+        </button>
+
+    </div>
+
+    <!-- 游戏逻辑脚本 -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const BOARD_WIDTH = 10;
+            const BOARD_HEIGHT = 20;
+            const CELL_COUNT = BOARD_WIDTH * BOARD_HEIGHT;
+            const boardElement = document.getElementById('game-board');
+            const scoreElement = document.getElementById('score');
+            const linesElement = document.getElementById('lines');
+            const messageElement = document.getElementById('game-message');
+            const startResetBtn = document.getElementById('start-reset-btn');
+            
+            let cells = [];
+            let currentPiece = null;
+            let currentRotation = 0;
+            let currentPosition = 0;
+            let score = 0;
+            let lines = 0;
+            let gameInterval;
+            let gameSpeed = 1000; // 初始速度 (ms)
+            let isGameOver = true;
+            let isPaused = false;
+            let boardState = Array(CELL_COUNT).fill(null); // 存储已落下方块的颜色/类型
+
+            const apiKey = "";
+            
+            // --- 积木形状定义 (Tetrominoes) ---
+            // 形状数组：[旋转 0, 旋转 1, 旋转 2, 旋转 3]
+            // 数字代表在 4x4 虚拟网格中的索引 (0-15)
+            const I = [
+                [1, 11, 21, 31],
+                [10, 11, 12, 13]
+            ];
+            const J = [
+                [1, 11, 21, 2],
+                [10, 11, 12, 22],
+                [1, 11, 21, 20],
+                [0, 10, 11, 12]
+            ];
+            const L = [
+                [1, 11, 21, 22],
+                [10, 11, 12, 20],
+                [1, 11, 21, 0],
+                [2, 10, 11, 12]
+            ];
+            const O = [
+                [0, 1, 10, 11]
+            ];
+            const S = [
+                [1, 2, 10, 11],
+                [1, 11, 12, 22]
+            ];
+            const T = [
+                [1, 10, 11, 12],
+                [1, 11, 21, 10],
+                [10, 11, 12, 21],
+                [1, 11, 21, 12]
+            ];
+            const Z = [
+                [0, 1, 11, 12],
+                [2, 12, 11, 21]
+            ];
+
+            const thePieces = [
+                { shape: I, name: 'I' },
+                { shape: J, name: 'J' },
+                { shape: L, name: 'L' },
+                { shape: O, name: 'O' },
+                { shape: S, name: 'S' },
+                { shape: T, name: 'T' },
+                { shape: Z, name: 'Z' }
+            ];
+
+            // --- 游戏板初始化 ---
+            function createBoard() {
+                for (let i = 0; i < CELL_COUNT; i++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('grid-cell', 'transition-colors', 'duration-75');
+                    boardElement.appendChild(cell);
+                    cells.push(cell);
+                }
+            }
+
+            // --- 绘制和清除积木 ---
+
+            // 获取当前积木的坐标
+            function getCurrentShape() {
+                return currentPiece.shape[currentRotation % currentPiece.shape.length];
+            }
+
+            // 绘制积木到板上
+            function draw() {
+                if (!currentPiece) return;
+                getCurrentShape().forEach(index => {
+                    const cellIndex = currentPosition + index;
+                    if (cells[cellIndex]) {
+                        cells[cellIndex].classList.add(`block-${currentPiece.name}`);
+                    }
+                });
+            }
+
+            // 清除积木
+            function undraw() {
+                if (!currentPiece) return;
+                getCurrentShape().forEach(index => {
+                    const cellIndex = currentPosition + index;
+                    if (cells[cellIndex]) {
+                        cells[cellIndex].classList.remove(`block-${currentPiece.name}`);
+                    }
+                });
+            }
+
+            // --- 游戏控制和逻辑 ---
+
+            function generateNewPiece() {
+                // 随机选择一个积木
+                const randomIndex = Math.floor(Math.random() * thePieces.length);
+                currentPiece = thePieces[randomIndex];
+                currentRotation = 0;
+                // 初始位置在顶部中央
+                currentPosition = BOARD_WIDTH + Math.floor(BOARD_WIDTH / 2) - 2; 
+
+                // 检查游戏是否结束 (新积木生成后立即发生碰撞)
+                if (isColliding()) {
+                    gameOver();
+                    return false;
+                }
+                draw();
+                return true;
+            }
+
+            function isColliding() {
+                const shape = getCurrentShape();
+                return shape.some(index => {
+                    const nextIndex = currentPosition + index;
+                    
+                    // 1. 检查是否触底 (超过 BOARD_HEIGHT * BOARD_WIDTH - 1)
+                    const isBottomCollision = nextIndex >= CELL_COUNT;
+
+                    // 2. 检查是否碰到左右边界 (仅在左右移动时需要更精细的边界检查)
+                    // 但这里的核心碰撞检查是针对已落下的积木和底部的
+                    
+                    // 3. 检查是否碰到已落下的积木
+                    const isBlockCollision = nextIndex < CELL_COUNT && boardState[nextIndex] !== null;
+
+                    // 4. 检查是否在板外 (顶部生成时可能在顶部以上，但我们已调整了初始位置)
+                    const isOutBounds = nextIndex < 0; 
+                    
+                    // 检查左右边界是否被当前移动/旋转操作破坏
+                    const currentCellX = (currentPosition + index) % BOARD_WIDTH;
+                    const nextCellX = nextIndex % BOARD_WIDTH;
+                    
+                    // 辅助检查左右越界（如果积木的两个部分跨越边界，则视为碰撞）
+                    // 仅在左右移动时需要这个检查，但在 general isColliding 中，我们主要检查已固定的块
+                    
+                    return isBottomCollision || isBlockCollision || isOutBounds;
+                });
+            }
+
+            // 检查左右碰撞 (用于左右移动时)
+            function isWallColliding(newPosition, move) {
+                const shape = getCurrentShape();
+                return shape.some(index => {
+                    const nextIndex = newPosition + index;
+                    const nextX = nextIndex % BOARD_WIDTH;
+                    const currentX = (currentPosition + index) % BOARD_WIDTH;
+
+                    // 1. 检查是否碰到左右墙
+                    const hitLeftWall = move < 0 && nextX === BOARD_WIDTH - 1 && currentX === 0;
+                    const hitRightWall = move > 0 && nextX === 0 && currentX === BOARD_WIDTH - 1;
+
+                    // 2. 检查是否碰到已落下的积木
+                    const isBlockCollision = boardState[nextIndex] !== null;
+
+                    return hitLeftWall || hitRightWall || isBlockCollision;
+                });
+            }
+
+            function freeze() {
+                // 将当前积木标记为已固定，更新 boardState
+                getCurrentShape().forEach(index => {
+                    const cellIndex = currentPosition + index;
+                    if (cellIndex >= 0 && cellIndex < CELL_COUNT) {
+                        boardState[cellIndex] = currentPiece.name;
+                        cells[cellIndex].classList.add(`block-${currentPiece.name}`, 'block-gray'); // 标记为灰色或保持颜色
+                    }
+                });
+
+                // 检查并清除完整的行
+                checkAndClearLines();
+
+                // 生成新积木
+                generateNewPiece();
+            }
+            
+            // 下落一步
+            function moveDown() {
+                undraw();
+                const newPosition = currentPosition + BOARD_WIDTH;
+                
+                // 检查是否发生碰撞
+                if (isColliding() || isWallColliding(newPosition, 0)) { // isColliding 已经包含了触底和已落方块的检查
+                    draw(); // 回到旧位置并重新绘制
+                    freeze(); // 固化积木
+                    return;
+                }
+                
+                currentPosition = newPosition;
+                draw();
+            }
+
+            function moveLeft() {
+                if (isGameOver || isPaused) return;
+                undraw();
+                const newPosition = currentPosition - 1;
+                // 检查是否碰到左墙或已落下的积木
+                if (isWallColliding(newPosition, -1)) {
+                    currentPosition++; // 撤销移动
+                } else {
+                    currentPosition = newPosition;
+                }
+                draw();
+            }
+
+            function moveRight() {
+                if (isGameOver || isPaused) return;
+                undraw();
+                const newPosition = currentPosition + 1;
+                // 检查是否碰到右墙或已落下的积木
+                if (isWallColliding(newPosition, 1)) {
+                    currentPosition--; // 撤销移动
+                } else {
+                    currentPosition = newPosition;
+                }
+                draw();
+            }
+
+            function rotate() {
+                if (isGameOver || isPaused) return;
+                undraw();
+                const originalRotation = currentRotation;
+                currentRotation++; // 尝试旋转到下一状态
+
+                // 旋转后检查碰撞
+                if (isColliding() || isWallColliding(currentPosition, 0)) {
+                    // 如果碰撞，恢复到原始旋转状态
+                    currentRotation = originalRotation;
+                }
+                draw();
+            }
+
+            function checkAndClearLines() {
+                let linesCleared = 0;
+                let rowsToClear = [];
+
+                for (let i = 0; i < BOARD_HEIGHT; i++) {
+                    const startIndex = i * BOARD_WIDTH;
+                    let isRowFull = true;
+
+                    // 检查一行是否全满
+                    for (let j = 0; j < BOARD_WIDTH; j++) {
+                        if (boardState[startIndex + j] === null) {
+                            isRowFull = false;
+                            break;
+                        }
+                    }
+
+                    if (isRowFull) {
+                        rowsToClear.push(i);
+                        linesCleared++;
+                    }
+                }
+
+                if (linesCleared > 0) {
+                    // 1. 清除行
+                    rowsToClear.forEach(rowIndex => {
+                        const startIndex = rowIndex * BOARD_WIDTH;
+                        for (let j = 0; j < BOARD_WIDTH; j++) {
+                            const index = startIndex + j;
+                            boardState[index] = null;
+                            cells[index].className = 'grid-cell transition-colors duration-75';
+                        }
+                    });
+
+                    // 2. 将上面的行整体下移
+                    const newBoardState = Array(CELL_COUNT).fill(null);
+                    let newIndex = CELL_COUNT - 1;
+                    
+                    // 从底向上遍历旧板状态
+                    for (let i = BOARD_HEIGHT - 1; i >= 0; i--) {
+                        if (!rowsToClear.includes(i)) {
+                            // 复制未被清除的行到新位置
+                            for (let j = BOARD_WIDTH - 1; j >= 0; j--) {
+                                newBoardState[newIndex] = boardState[i * BOARD_WIDTH + j];
+                                newIndex--;
+                            }
+                        }
+                    }
+
+                    boardState = newBoardState;
+
+                    // 3. 重新绘制整个板
+                    boardState.forEach((pieceName, index) => {
+                        cells[index].className = 'grid-cell transition-colors duration-75'; // 清除所有类
+                        if (pieceName !== null) {
+                            cells[index].classList.add(`block-${pieceName}`);
+                        }
+                    });
+
+                    // 4. 更新分数和行数
+                    updateScore(linesCleared);
+                }
+            }
+
+            function updateScore(cleared) {
+                let points = 0;
+                if (cleared === 1) points = 100;
+                else if (cleared === 2) points = 300;
+                else if (cleared === 3) points = 500;
+                else if (cleared === 4) points = 800;
+                
+                score += points;
+                lines += cleared;
+                scoreElement.textContent = score;
+                linesElement.textContent = lines;
+
+                // 提高速度
+                const newSpeed = Math.max(100, 1000 - Math.floor(lines / 10) * 100);
+                if (newSpeed !== gameSpeed) {
+                    gameSpeed = newSpeed;
+                    if (gameInterval) clearInterval(gameInterval);
+                    gameInterval = setInterval(gameLoop, gameSpeed);
+                }
+            }
+
+
+            // --- 游戏主循环和状态管理 ---
+
+            function gameLoop() {
+                if (!isGameOver && !isPaused) {
+                    moveDown();
+                }
+            }
+
+            function startGame() {
+                if (gameInterval) clearInterval(gameInterval);
+                
+                // 重置所有状态
+                isGameOver = false;
+                isPaused = false;
+                score = 0;
+                lines = 0;
+                gameSpeed = 1000;
+                boardState.fill(null);
+                currentPiece = null;
+                
+                // 清空 UI
+                scoreElement.textContent = score;
+                linesElement.textContent = lines;
+                messageElement.textContent = '';
+                cells.forEach(cell => cell.className = 'grid-cell transition-colors duration-75');
+
+                startResetBtn.textContent = '重置游戏';
+                startResetBtn.classList.remove('bg-green-500', 'hover:bg-green-600', 'bg-red-500', 'hover:bg-red-600');
+                startResetBtn.classList.add('bg-yellow-500', 'hover:bg-yellow-600');
+
+                if (generateNewPiece()) {
+                    gameInterval = setInterval(gameLoop, gameSpeed);
+                }
+            }
+
+            function gameOver() {
+                isGameOver = true;
+                clearInterval(gameInterval);
+                messageElement.textContent = '游戏结束!';
+                startResetBtn.textContent = '重新开始';
+                startResetBtn.classList.remove('bg-yellow-500', 'hover:bg-yellow-600');
+                startResetBtn.classList.add('bg-red-500', 'hover:bg-red-600');
+            }
+
+            // --- 事件监听器 ---
+
+            // 键盘控制 (用于桌面测试)
+            document.addEventListener('keydown', (e) => {
+                if (isGameOver || isPaused) return;
+                switch(e.key) {
+                    case 'ArrowLeft':
+                        moveLeft();
+                        break;
+                    case 'ArrowRight':
+                        moveRight();
+                        break;
+                    case 'ArrowDown':
+                        moveDown();
+                        break;
+                    case 'ArrowUp':
+                        rotate();
+                        break;
+                    case ' ': // Space for pause/instant drop (simplified: only pause for now)
+                        // togglePause(); // Optional: Implement pause logic
+                        break;
+                }
+            });
+
+            // 触控/按钮控制
+            document.getElementById('left-btn').addEventListener('click', moveLeft);
+            document.getElementById('right-btn').addEventListener('click', moveRight);
+            document.getElementById('down-btn').addEventListener('click', moveDown);
+            document.getElementById('rotate-btn').addEventListener('click', rotate);
+            
+            startResetBtn.addEventListener('click', () => {
+                if (isGameOver) {
+                    startGame();
+                } else {
+                    // 重置逻辑
+                    if (confirm('确定要重置当前游戏吗？')) {
+                        startGame();
+                    }
+                }
+            });
+            
+            // 首次加载时创建游戏板
+            createBoard();
+        });
+    </script>
+</body>
+</html>
